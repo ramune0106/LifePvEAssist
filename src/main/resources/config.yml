@@ -14,3 +14,31 @@ ffn:
   GatherList:
   #STONE:
   #- "mlg %digger% ffnDrop2 1 1"
+
+# 温度管理機能設定（enabled-worlds が空の場合は無効のまま待機）
+temperature:
+  enabled-worlds: []
+  default: 20.0
+  base-min-limit: -80.0
+  base-max-limit: 100.0
+  recovery:
+    delay-seconds: 10
+    rate-per-second: 20.0
+  armor:
+    max-bonus: 300.0
+  penalties:
+    stage1:
+      offset-from-lethal: 40.0
+    stage2:
+      offset-from-lethal: 20.0
+      damage:
+        amount: 2.0
+        bypass-armor: true
+      visual-effects:
+        heat-red-overlay: true
+        cold-freeze-overlay: true
+    lethal:
+      heat-death-message: "<red><bold><player> は灼熱の高温に耐えられず力尽きた... (<temp>℃)"
+      cold-death-message: "<aqua><bold><player> は極寒の低温に耐えられず凍え死んだ... (<temp>℃)"
+  warning:
+    interval-seconds: 5

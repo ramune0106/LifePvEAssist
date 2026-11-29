@@ -3,6 +3,7 @@ package net.azisaba.lifepveassist;
 import com.github.retrooper.packetevents.PacketEvents;
 import net.azisaba.lifepveassist.command.LifePvEAssistCommand;
 import net.azisaba.lifepveassist.ffn.FFN;
+import net.azisaba.lifepveassist.temperature.TemperatureModule;
 import net.azisaba.lifepveassist.losingcats.LosingCats;
 import net.azisaba.lifepveassist.killerschocolate.KillerChocolateListener;
 import net.azisaba.lifepveassist.listener.CraftListener;
@@ -23,6 +24,7 @@ public final class LifePvEAssist extends JavaPlugin {
 
     private static LifePvEAssist instance;
     public static SpigotPlugin pveLevel;
+    private TemperatureModule temperatureModule;
 
     public LifePvEAssist() {
         instance = this;
@@ -37,7 +39,14 @@ public final class LifePvEAssist extends JavaPlugin {
         this.saveDefaultConfig();
         this.migrateFFNConfig();
 
-        this.getCommand("lifepveassist").setExecutor(new LifePvEAssistCommand());
+        this.temperatureModule = new TemperatureModule(this);
+
+        LifePvEAssistCommand mainCmd = new LifePvEAssistCommand(this.temperatureModule.getCommand());
+        var lpaCmd = this.getCommand("lifepveassist");
+        if (lpaCmd != null) {
+            lpaCmd.setExecutor(mainCmd);
+            lpaCmd.setTabCompleter(mainCmd);
+        }
         this.getCommand("blocking").setExecutor(new BlockingCommand());
 
         PluginManager pluginManager = this.getServer().getPluginManager();
@@ -47,6 +56,7 @@ public final class LifePvEAssist extends JavaPlugin {
         pluginManager.registerEvents(new PlayerJoinListener(this), this);
 
         FFN.register(this);
+        this.temperatureModule.enable();
 
         pluginManager.registerEvents(new KillerChocolateListener(), this);
         pluginManager.registerEvents(new LosingCats(this), this);
@@ -58,6 +68,9 @@ public final class LifePvEAssist extends JavaPlugin {
 
     @Override
     public void onDisable() {
+        if (this.temperatureModule != null) {
+            this.temperatureModule.disable();
+        }
         FFN.clear();
         this.getLogger().info("LifePvEAssist has been disabled.");
     }

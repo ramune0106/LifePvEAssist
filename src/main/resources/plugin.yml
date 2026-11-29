@@ -9,11 +9,17 @@ softdepend: [ Vault ]
 commands:
   lifepveassist:
     description: LifePvEAssist main command
-    permission: lifepveassist.command.lifecraft
+    aliases: [ lpa ]
   blocking:
     description: Toggle repair/salvage blocking
 
 permissions:
   lifepveassist.command.lifecraft:
-    description: Allows using the /lifepveassist command
+    description: Allows using the /lifepveassist menu
+    default: op
+  lifepveassist.temp.admin:
+    description: Allows using all /lpa temp admin commands
+    default: op
+  lifepveassist.temp.bypass:
+    description: Allows toggling personal temperature bypass
     default: op
