@@ -115,8 +115,6 @@ public class TemperatureService {
             autoSaveTask = null;
         }
         long periodTicks = Math.max(10, config.storage().saveIntervalSeconds()) * 20L;
-        // メインスレッド上の tickAllPlayers と競合せずにスナップショット取得・dirty リセットを行い、
-        // 実 DB 書き込みは直後に dbExecutor へ非同期委譲するため同期タイマーで起動する
         this.autoSaveTask = Bukkit.getScheduler().runTaskTimer(plugin, this::flushDirtyPlayersAsync, periodTicks, periodTicks);
     }
 
@@ -131,7 +129,6 @@ public class TemperatureService {
             autoSaveTask = null;
         }
 
-        // オンライン中かつロックを正当に所有しているプレイヤーのみ保存する（オフライン済みプレイヤーの二重上書きを防ぐ）
         Map<UUID, Double> snapshot = new HashMap<>();
         for (Player player : Bukkit.getOnlinePlayers()) {
             PlayerTemperatureState state = states.get(player.getUniqueId());
@@ -191,12 +188,10 @@ public class TemperatureService {
                 return;
             }
 
-            // loadAndAcquireLock は最大 joinLoadMaxWaitMillis 待機するため、待機完了後の現在時刻で経過秒数を算出する
             long loadedAt = System.currentTimeMillis();
             runOnMainThreadIfRunning(() -> {
                 PlayerTemperatureState current = states.get(uuid);
                 if (current != state || !player.isOnline()) {
-                    // 別セッション（同一サーバー再Join）へ切り替わっていない場合のみロック解放する
                     if (current == null && row.lockAcquired()) {
                         double releaseTemp = computeEffectiveTemperature(row, cfg, loadedAt);
                         dbExecutor.execute(() -> {
@@ -616,20 +611,17 @@ public class TemperatureService {
                 }
             }
             bossBarController.hide(player);
-        } else if (state == null) {
-            // Join 直後の状態未登録時は処理しない
+        } else if (state == null || (!state.isReadOnly() && !state.isLoaded())) {
+            return;
         } else if (state.isReadOnly()) {
             visualController.clearVisualEffects(player, state);
             state.resetZoneStay();
             bossBarController.updateReadOnly(player, cfg, state.getTemperature());
             retryAcquireLockIfDue(player, state, cfg, now);
-        } else if (!state.isLoaded()) {
-            // DB 読み込み完了まで待機
         } else if (player.isDead()) {
             visualController.clearVisualEffects(player, state);
             state.resetZoneStay();
         } else if (isExempt(player, state)) {
-            // 免除中（クリエイティブ・スペクテイター・バイパス ON）は温度変化・デメリットすべて停止し BossBar のみ維持
             visualController.clearVisualEffects(player, state);
             state.resetZoneStay();
             ArmorTempResistance res = inspectArmor(player, cfg);
@@ -710,7 +702,6 @@ public class TemperatureService {
 
         // Step 5-3: 第2段階（継続ダメージ）
         if (allowPeriodicDamage && eval.applyContinuousDamage()) {
-            // 継続ダメージでプレイヤーが死亡した場合は、以降の視界演出・警告処理をスキップする
             if (penaltyApplier.applyPeriodicDamageIfDue(player, state, cfg.penalties().stage2(), eval, now)) {
                 return;
             }
@@ -808,7 +799,6 @@ public class TemperatureService {
         for (UUID uuid : lostLockUuids) {
             PlayerTemperatureState current = states.get(uuid);
             if (current == null || current != stateSnapshot.get(uuid)) {
-                // Quit 済み、または同一サーバーへ再 Join された新しいセッションの state には干渉しない
                 continue;
             }
             current.setLoaded(false);

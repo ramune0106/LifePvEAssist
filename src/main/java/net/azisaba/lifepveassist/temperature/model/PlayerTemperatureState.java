@@ -48,8 +48,6 @@ public class PlayerTemperatureState {
         this.lastExternalChangeMillis = nowMillis;
     }
 
-    // --- Getters / Setters ---
-
     public UUID getUuid() { return uuid; }
 
     public double getTemperature() { return temperature; }
@@ -107,8 +105,6 @@ public class PlayerTemperatureState {
 
     public boolean isFreezeOverlayApplied() { return freezeOverlayApplied; }
     public void setFreezeOverlayApplied(boolean freezeOverlayApplied) { this.freezeOverlayApplied = freezeOverlayApplied; }
-
-    // --- State operations ---
 
     /**
      * 温度由来死亡の一時フラグおよび付随情報をクリアします。

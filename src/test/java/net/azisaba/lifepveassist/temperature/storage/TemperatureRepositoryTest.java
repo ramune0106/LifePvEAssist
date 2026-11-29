@@ -44,7 +44,6 @@ class TemperatureRepositoryTest {
 
     @Test
     void testInitTablesIsIdempotent() throws Exception {
-        // 既存テーブルに対して再実行しても例外が出ないこと (MySQL/MariaDB 両対応のカラム存在確認)
         assertDoesNotThrow(() -> repo.initTables());
     }
 
@@ -108,10 +107,8 @@ class TemperatureRepositoryTest {
         assertEquals(Set.of(uuid), repo.savePlayersKeepLockBatch(serverA, Map.of(uuid, 33.0)));
         assertFalse(repo.savePlayerAndReleaseLock(uuid, serverA, 33.0));
 
-        // サーバーBがサーバー停止時一括保存で正常解放すると 90.0℃ が残っていること
         assertEquals(1, repo.savePlayersAndReleaseLocksBatch(serverB, Map.of(uuid, 90.0)));
 
-        // B-4 検証: サーバーBが解放して locked=FALSE になった後でも、非所有サーバーAの遅延保存は上書きできないこと
         assertFalse(repo.savePlayerAndReleaseLock(uuid, serverA, 11.0));
         assertEquals(0, repo.savePlayersAndReleaseLocksBatch(serverA, Map.of(uuid, 11.0)));
 
@@ -130,7 +127,6 @@ class TemperatureRepositoryTest {
         assertTrue(repo.loadAndAcquireLock(ownedUuid, serverA, 20.0, 500L, 180_000L).lockAcquired());
         assertTrue(repo.loadAndAcquireLock(lostUuid, serverB, 20.0, 500L, 180_000L).lockAcquired());
 
-        // serverA が両方を保存・延長しようとした場合、lostUuid だけが未更新として返ること
         assertEquals(Set.of(lostUuid), repo.savePlayersKeepLockBatch(serverA, Map.of(ownedUuid, 55.0, lostUuid, 77.0)));
         assertEquals(Set.of(lostUuid), repo.renewLocksBatch(serverA, List.of(ownedUuid, lostUuid)));
     }

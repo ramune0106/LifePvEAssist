@@ -60,7 +60,6 @@ public final class TemperatureFeature {
         if (active) {
             return;
         }
-        // 万一前回の途中失敗で残存リソースがあれば確実に解放してから初期化する
         unregisterListeners();
 
         TemperatureConfig initialConfig = TemperatureConfig.fromSection(
@@ -83,7 +82,6 @@ public final class TemperatureFeature {
             TemperatureRepository repository = new TemperatureRepository(dbConnector.getDataSource());
             repository.initTables();
 
-            // Join 待機・読み取り専用再取得と、定期保存・ロック延長・Zone操作を別プールに分離して飢餓を防ぐ
             AtomicInteger joinSeq = new AtomicInteger(1);
             this.joinExecutor = Executors.newFixedThreadPool(4, r -> {
                 Thread t = new Thread(r, "LifePvEAssist-TempJoin-" + joinSeq.getAndIncrement());
@@ -122,7 +120,6 @@ public final class TemperatureFeature {
             if (Bukkit.getPluginManager().getPlugin("MythicMobs") != null) {
                 this.mythicListener = new TemperatureMythicListener(plugin, service);
                 Bukkit.getPluginManager().registerEvents(this.mythicListener, plugin);
-                // プラグイン起動時 (PlugMan 等のホットリロード) のみ MythicMobs スキル連携を自動再バインドする
                 if (initialPluginEnable && Bukkit.getPluginManager().isPluginEnabled("MythicMobs")
                         && !Bukkit.getOnlinePlayers().isEmpty()) {
                     Bukkit.getScheduler().runTask(plugin, () -> {

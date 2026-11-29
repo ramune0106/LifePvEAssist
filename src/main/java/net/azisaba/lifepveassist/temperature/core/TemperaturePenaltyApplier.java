@@ -92,7 +92,6 @@ public class TemperaturePenaltyApplier {
         try {
             player.setHealth(0.0);
         } finally {
-            // PlayerDeathEvent で処理されなかった場合でもフラグが残留しないよう確実にクリア
             state.clearPendingDeath();
         }
     }
@@ -126,7 +125,6 @@ public class TemperaturePenaltyApplier {
                 player.setHealth(nextHealth);
             }
         } else {
-            // 通常ダメージでは不死のトーテムを阻害せず、死亡した場合のメッセージのみ差し替える
             state.setPendingDeathCause(cause);
             state.setPendingDeathTemperature(currentTemp);
             try {

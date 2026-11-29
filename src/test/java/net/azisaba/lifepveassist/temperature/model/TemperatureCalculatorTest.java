@@ -90,7 +90,6 @@ class TemperatureCalculatorTest {
         assertEquals(300.0, capped.heatLimitBonus());
         assertEquals(300.0, capped.coldLimitBonus());
 
-        // 0 以下の有限値はボーナス無効（0 にキャップ）、非有限値のみそのまま
         ArmorTempResistance zeroCapped = huge.capped(0.0);
         assertEquals(0.0, zeroCapped.heatLimitBonus());
         assertEquals(0.0, zeroCapped.coldLimitBonus());
@@ -119,7 +118,6 @@ class TemperatureCalculatorTest {
         long now = 1_000_000L;
         PlayerTemperatureState state = new PlayerTemperatureState(UUID.randomUUID(), 20.0, now);
 
-        // lockAcquired == false -> loaded=false, readOnly=true, dirty=false になること
         assertFalse(TemperatureCalculator.applyLoadedPlayerState(
                 state, 42.0, now - 5_000L, true, false, 20.0, 10, 20.0, now));
         assertFalse(state.isLoaded());
@@ -127,7 +125,6 @@ class TemperatureCalculatorTest {
         assertFalse(state.isDirty());
         assertEquals(42.0, state.getTemperature());
 
-        // lockAcquired == true -> loaded=true, readOnly=false, オフライン回復が適用されること
         assertTrue(TemperatureCalculator.applyLoadedPlayerState(
                 state, 90.0, now - 12_000L, true, true, 20.0, 10, 20.0, now));
         assertTrue(state.isLoaded());

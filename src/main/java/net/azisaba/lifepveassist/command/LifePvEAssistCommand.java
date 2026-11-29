@@ -31,7 +31,6 @@ public class LifePvEAssistCommand implements CommandExecutor, TabCompleter {
                 sender.sendMessage(Component.text("現在このサーバーでは温度管理機能が無効になっています。", NamedTextColor.RED));
                 return true;
             }
-            // 無効化状態から config.yml 変更後に有効化できるよう、/lpa temp reload だけは非アクティブ時も受け付ける
             if (!temperatureFeature.isActive() || temperatureFeature.getSubCommand() == null) {
                 if (args.length >= 2 && "reload".equalsIgnoreCase(args[1])) {
                     if (!sender.hasPermission(PERM_TEMP_ADMIN)) {
