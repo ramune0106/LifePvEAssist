@@ -4,19 +4,24 @@ import net.azisaba.lifepveassist.temperature.zone.TemperatureZone;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.SQLIntegrityConstraintViolationException;
 import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 
 /**
  * プレイヤー温度および温度変化ゾーンの DB アクセスを担うリポジトリ。
- * 排他方式は所有者トークン ({@code lock_owner})＋ハートビート ({@code locked_at}) を用いた
+ * 排他方式は所有者トークン ({@code lock_owner})＋有効期限 ({@code locked_at}) を用いた
  * CAS ロック＋絶対値保存に統一しています。
  */
 public class TemperatureRepository {
@@ -24,6 +29,13 @@ public class TemperatureRepository {
     public static final String PLAYERS_TABLE = "lifepveassist_temperature_players";
     public static final String ZONES_TABLE = "lifepveassist_temperature_zones";
 
+    private static final int MYSQL_ERR_DUP_FIELDNAME = 1060;
+    private static final int MYSQL_ERR_DUP_ENTRY = 1062;
+    private static final int H2_ERR_DUP_KEY = 23505;
+
+    /**
+     * Join 時のプレイヤー温度読み込み結果。
+     */
     public record LoadedPlayerRow(
             double temperature,
             long previousUpdatedAtMillis,
@@ -49,9 +61,6 @@ public class TemperatureRepository {
                 + "PRIMARY KEY (`uuid`)"
                 + ")";
 
-        String alterAddOwner = "ALTER TABLE `" + PLAYERS_TABLE + "` ADD COLUMN IF NOT EXISTS `lock_owner` VARCHAR(64) NULL";
-        String alterAddLockedAt = "ALTER TABLE `" + PLAYERS_TABLE + "` ADD COLUMN IF NOT EXISTS `locked_at` BIGINT NOT NULL DEFAULT 0";
-
         String createZones = "CREATE TABLE IF NOT EXISTS `" + ZONES_TABLE + "` ("
                 + "`server_name` VARCHAR(64) NOT NULL,"
                 + "`name` VARCHAR(64) NOT NULL,"
@@ -70,9 +79,9 @@ public class TemperatureRepository {
         try (Connection conn = dataSource.getConnection();
              Statement stmt = conn.createStatement()) {
             stmt.executeUpdate(createPlayers);
-            stmt.executeUpdate(alterAddOwner);
-            stmt.executeUpdate(alterAddLockedAt);
             stmt.executeUpdate(createZones);
+            addColumnIfMissing(conn, PLAYERS_TABLE, "lock_owner", "VARCHAR(64) NULL");
+            addColumnIfMissing(conn, PLAYERS_TABLE, "locked_at", "BIGINT NOT NULL DEFAULT 0");
         }
     }
 
@@ -135,7 +144,7 @@ public class TemperatureRepository {
 
     /**
      * Quit 時に最終温度（絶対値）を保存し、自分が所有しているロックを解放 ({@code locked=false}) します。
-     * 他サーバーが既に正当なロックを所有している場合は上書きしません。
+     * 自分がロック所有者 ({@code lock_owner = owner}) でない場合は上書きせず {@code false} を返します。
      */
     public boolean savePlayerAndReleaseLock(UUID uuid, String owner, double temperature) throws SQLException {
         if (!Double.isFinite(temperature)) {
@@ -144,7 +153,7 @@ public class TemperatureRepository {
         long now = System.currentTimeMillis();
         String sql = "UPDATE `" + PLAYERS_TABLE + "` SET "
                 + "`temperature` = ?, `locked` = FALSE, `lock_owner` = NULL, `locked_at` = 0, `updated_at` = ? "
-                + "WHERE `uuid` = ? AND (`lock_owner` = ? OR `locked` = FALSE)";
+                + "WHERE `uuid` = ? AND `lock_owner` = ?";
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setDouble(1, temperature);
@@ -156,22 +165,20 @@ public class TemperatureRepository {
     }
 
     /**
-     * 自分がロック所有者のプレイヤーのみ温度を絶対値で一括保存します。
-     * 定期保存では {@code keepLocked=true}（ハートビート更新を兼ねる）、サーバー停止時は {@code keepLocked=false} を指定します。
+     * 定期オートセーブ用：ロックを維持したまま ({@code locked=TRUE}) 温度とロック有効期限をトランザクション内で一括保存します。
+     * JDBC バッチの {@code SUCCESS_NO_INFO (-2)} を避けるため個別に {@code executeUpdate()} の更新件数を確認し、
+     * 自分がロック所有者でないため 0 行更新となった UUID の集合を返します。
      */
-    public void savePlayersBatch(String owner, Map<UUID, Double> snapshot, boolean keepLocked) throws SQLException {
+    public Set<UUID> savePlayersKeepLockBatch(String owner, Map<UUID, Double> snapshot) throws SQLException {
         if (snapshot.isEmpty()) {
-            return;
+            return Set.of();
         }
         long now = System.currentTimeMillis();
-        String sql = keepLocked
-                ? "UPDATE `" + PLAYERS_TABLE + "` SET "
+        String sql = "UPDATE `" + PLAYERS_TABLE + "` SET "
                 + "`temperature` = ?, `locked` = TRUE, `locked_at` = ?, `updated_at` = ? "
-                + "WHERE `uuid` = ? AND `lock_owner` = ?"
-                : "UPDATE `" + PLAYERS_TABLE + "` SET "
-                + "`temperature` = ?, `locked` = FALSE, `lock_owner` = NULL, `locked_at` = 0, `updated_at` = ? "
-                + "WHERE `uuid` = ? AND (`lock_owner` = ? OR `locked` = FALSE)";
+                + "WHERE `uuid` = ? AND `lock_owner` = ?";
 
+        Set<UUID> notUpdated = new HashSet<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             boolean prevAutoCommit = conn.getAutoCommit();
@@ -182,22 +189,17 @@ public class TemperatureRepository {
                     if (temp == null || !Double.isFinite(temp)) {
                         continue;
                     }
-                    if (keepLocked) {
-                        ps.setDouble(1, temp);
-                        ps.setLong(2, now);
-                        ps.setLong(3, now);
-                        ps.setString(4, entry.getKey().toString());
-                        ps.setString(5, owner);
-                    } else {
-                        ps.setDouble(1, temp);
-                        ps.setLong(2, now);
-                        ps.setString(3, entry.getKey().toString());
-                        ps.setString(4, owner);
+                    ps.setDouble(1, temp);
+                    ps.setLong(2, now);
+                    ps.setLong(3, now);
+                    ps.setString(4, entry.getKey().toString());
+                    ps.setString(5, owner);
+                    if (ps.executeUpdate() == 0) {
+                        notUpdated.add(entry.getKey());
                     }
-                    ps.addBatch();
                 }
-                ps.executeBatch();
                 conn.commit();
+                return notUpdated;
             } catch (SQLException e) {
                 conn.rollback();
                 throw e;
@@ -208,15 +210,61 @@ public class TemperatureRepository {
     }
 
     /**
-     * オンライン中の全プレイヤー（dirty でないプレイヤーを含む）のロック有効期限 ({@code locked_at}) を更新します。
+     * サーバー停止時用：温度をトランザクション内で保存し、自分が所有しているロック ({@code lock_owner = owner}) のみを解放します。
+     *
+     * @return 更新された行数
      */
-    public void renewLocksBatch(String owner, Collection<UUID> uuids) throws SQLException {
+    public int savePlayersAndReleaseLocksBatch(String owner, Map<UUID, Double> snapshot) throws SQLException {
+        if (snapshot.isEmpty()) {
+            return 0;
+        }
+        long now = System.currentTimeMillis();
+        String sql = "UPDATE `" + PLAYERS_TABLE + "` SET "
+                + "`temperature` = ?, `locked` = FALSE, `lock_owner` = NULL, `locked_at` = 0, `updated_at` = ? "
+                + "WHERE `uuid` = ? AND `lock_owner` = ?";
+
+        int updated = 0;
+        try (Connection conn = dataSource.getConnection();
+             PreparedStatement ps = conn.prepareStatement(sql)) {
+            boolean prevAutoCommit = conn.getAutoCommit();
+            conn.setAutoCommit(false);
+            try {
+                for (Map.Entry<UUID, Double> entry : snapshot.entrySet()) {
+                    Double temp = entry.getValue();
+                    if (temp == null || !Double.isFinite(temp)) {
+                        continue;
+                    }
+                    ps.setDouble(1, temp);
+                    ps.setLong(2, now);
+                    ps.setString(3, entry.getKey().toString());
+                    ps.setString(4, owner);
+                    updated += ps.executeUpdate();
+                }
+                conn.commit();
+                return updated;
+            } catch (SQLException e) {
+                conn.rollback();
+                throw e;
+            } finally {
+                conn.setAutoCommit(prevAutoCommit);
+            }
+        }
+    }
+
+    /**
+     * オンライン中の全プレイヤー（dirty でないプレイヤーを含む）のロック有効期限 ({@code locked_at}) を延長します。
+     * JDBC バッチの {@code SUCCESS_NO_INFO (-2)} を避けるため個別に {@code executeUpdate()} の更新件数を確認し、
+     * ロックを失っていたため 0 行更新となった UUID の集合を返します。
+     */
+    public Set<UUID> renewLocksBatch(String owner, Collection<UUID> uuids) throws SQLException {
         if (uuids.isEmpty()) {
-            return;
+            return Set.of();
         }
         long now = System.currentTimeMillis();
         String sql = "UPDATE `" + PLAYERS_TABLE + "` SET `locked_at` = ? "
                 + "WHERE `uuid` = ? AND `locked` = TRUE AND `lock_owner` = ?";
+
+        Set<UUID> notUpdated = new HashSet<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql)) {
             boolean prevAutoCommit = conn.getAutoCommit();
@@ -226,10 +274,12 @@ public class TemperatureRepository {
                     ps.setLong(1, now);
                     ps.setString(2, uuid.toString());
                     ps.setString(3, owner);
-                    ps.addBatch();
+                    if (ps.executeUpdate() == 0) {
+                        notUpdated.add(uuid);
+                    }
                 }
-                ps.executeBatch();
                 conn.commit();
+                return notUpdated;
             } catch (SQLException e) {
                 conn.rollback();
                 throw e;
@@ -310,8 +360,51 @@ public class TemperatureRepository {
     private record RowSnapshot(double temperature, boolean locked, String lockOwner, long lockedAt, long updatedAt) {
     }
 
+    /**
+     * MariaDB / MySQL 8 両対応で、対象カラムが存在しない場合のみ {@code ALTER TABLE ... ADD COLUMN} を実行します。
+     */
+    private void addColumnIfMissing(Connection conn, String tableName, String columnName, String definition) throws SQLException {
+        if (hasColumn(conn, tableName, columnName)) {
+            return;
+        }
+        String alterSql = "ALTER TABLE `" + tableName + "` ADD COLUMN `" + columnName + "` " + definition;
+        try (Statement stmt = conn.createStatement()) {
+            stmt.executeUpdate(alterSql);
+        } catch (SQLException e) {
+            if (e.getErrorCode() != MYSQL_ERR_DUP_FIELDNAME) {
+                throw e;
+            }
+        }
+    }
+
+    private boolean hasColumn(Connection conn, String tableName, String columnName) throws SQLException {
+        DatabaseMetaData meta = conn.getMetaData();
+        String catalog = conn.getCatalog();
+        if (columnExistsInMeta(meta, catalog, tableName, columnName)) {
+            return true;
+        }
+        return columnExistsInMeta(meta, catalog, tableName.toUpperCase(Locale.ROOT), columnName.toUpperCase(Locale.ROOT));
+    }
+
+    /**
+     * {@code getColumns} のテーブル名・カラム名パターンに含まれる {@code _} が LIKE ワイルドカードとして
+     * 解釈されるのを防ぐため、返却された結果行でテーブル名・カラム名の完全一致を検証します。
+     */
+    private boolean columnExistsInMeta(DatabaseMetaData meta, String catalog, String tableName, String columnName) throws SQLException {
+        try (ResultSet rs = meta.getColumns(catalog, null, tableName, columnName)) {
+            while (rs.next()) {
+                String foundTable = rs.getString("TABLE_NAME");
+                String foundColumn = rs.getString("COLUMN_NAME");
+                if (tableName.equalsIgnoreCase(foundTable) && columnName.equalsIgnoreCase(foundColumn)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
     private boolean tryInsertNewPlayer(UUID uuid, double temperature, String owner, long now) throws SQLException {
-        String sql = "INSERT IGNORE INTO `" + PLAYERS_TABLE + "` "
+        String sql = "INSERT INTO `" + PLAYERS_TABLE + "` "
                 + "(`uuid`, `temperature`, `locked`, `lock_owner`, `locked_at`, `updated_at`) "
                 + "VALUES (?, ?, TRUE, ?, ?, ?)";
         try (Connection conn = dataSource.getConnection();
@@ -322,7 +415,19 @@ public class TemperatureRepository {
             ps.setLong(4, now);
             ps.setLong(5, now);
             return ps.executeUpdate() > 0;
+        } catch (SQLIntegrityConstraintViolationException e) {
+            if (isDuplicateKeyViolation(e)) {
+                return false;
+            }
+            throw e;
         }
+    }
+
+    private static boolean isDuplicateKeyViolation(SQLIntegrityConstraintViolationException e) {
+        int code = e.getErrorCode();
+        return code == MYSQL_ERR_DUP_ENTRY
+                || code == H2_ERR_DUP_KEY
+                || "23505".equals(e.getSQLState());
     }
 
     private boolean tryAcquireLockCas(UUID uuid, String owner, long lockTimeoutMillis, long now) throws SQLException {

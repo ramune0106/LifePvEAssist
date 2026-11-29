@@ -72,7 +72,7 @@ temperature:
     # デメリット緩和に必要な装備部位数（1アイテム＝常に1部位固定）
     stage1-immunity-pieces: 2
     stage2-damage-immunity-pieces: 4
-    # 防具による耐熱・耐冷延長ボーナスの合計上限 (℃)
+    # 防具による耐熱・耐冷延長ボーナスの合計上限 (℃ / 0 を指定すると防具ボーナス無効)
     max-bonus: 300.0
 
   # デメリット設定（各プレイヤーの現在の即死ラインからの逆算）
@@ -143,6 +143,8 @@ temperature:
       hot-stage2: "<red><bold>[高温危険]"
       cold-stage1: "<aqua>[低温注意]"
       cold-stage2: "<blue><bold>[低温危険]"
+      # 他サーバーが温度ロックを保持中のため同期待機（読み取り専用）となっている場合のラベル
+      read-only: "<gray>[同期待機中・読取専用]"
 
   # 空間温度変化エリア（WorldEdit API 選択連携 ＋ BlockDisplay/TextDisplay プレビュー）
   zones:

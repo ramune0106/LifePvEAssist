@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 
@@ -39,6 +40,12 @@ class TemperatureRepositoryTest {
         if (dataSource != null) {
             dataSource.close();
         }
+    }
+
+    @Test
+    void testInitTablesIsIdempotent() throws Exception {
+        // 既存テーブルに対して再実行しても例外が出ないこと (MySQL/MariaDB 両対応のカラム存在確認)
+        assertDoesNotThrow(() -> repo.initTables());
     }
 
     @Test
@@ -73,14 +80,14 @@ class TemperatureRepositoryTest {
     }
 
     @Test
-    void testLiveOwnerLockCannotBeStolenAndStaleSaveIsIgnored() throws Exception {
+    void testLiveOwnerLockCannotBeStolenAndStaleSaveIsDetected() throws Exception {
         UUID uuid = UUID.randomUUID();
         String serverA = "serverA-boot1";
         String serverB = "serverB-boot1";
 
         // サーバーAがロック取得＋定期保存で 42.0℃ を書き込み
         assertTrue(repo.loadAndAcquireLock(uuid, serverA, 20.0, 500L, 180_000L).lockAcquired());
-        repo.savePlayersBatch(serverA, Map.of(uuid, 42.0), true);
+        assertTrue(repo.savePlayersKeepLockBatch(serverA, Map.of(uuid, 42.0)).isEmpty());
 
         // サーバーAのロックが生きている間は、サーバーBはロックを奪えない (lockAcquired == false)
         TemperatureRepository.LoadedPlayerRow stolenAttempt = repo.loadAndAcquireLock(uuid, serverB, 20.0, 150L, 180_000L);
@@ -88,23 +95,44 @@ class TemperatureRepositoryTest {
         assertFalse(stolenAttempt.lockAcquired());
         assertEquals(42.0, stolenAttempt.temperature(), 0.001);
 
-        // サーバーAのハートビート更新も成功すること
-        repo.renewLocksBatch(serverA, List.of(uuid));
+        // サーバーAのロック延長は成功し、非所有者Bの延長は失敗として検出されること
+        assertTrue(repo.renewLocksBatch(serverA, List.of(uuid)).isEmpty());
+        assertEquals(Set.of(uuid), repo.renewLocksBatch(serverB, List.of(uuid)));
 
         // クラッシュ想定 (lockTimeout=0ms) でサーバーBが正当に引き継ぐ
         TemperatureRepository.LoadedPlayerRow takeover = repo.loadAndAcquireLock(uuid, serverB, 20.0, 500L, 0L);
         assertTrue(takeover.lockAcquired());
-        repo.savePlayersBatch(serverB, Map.of(uuid, 90.0), true);
+        assertTrue(repo.savePlayersKeepLockBatch(serverB, Map.of(uuid, 90.0)).isEmpty());
 
-        // 古い所有者であるサーバーAの遅延オートセーブ (33.0℃) は無視され、サーバーBの 90.0℃ が守られること
-        repo.savePlayersBatch(serverA, Map.of(uuid, 33.0), true);
+        // 古い所有者であるサーバーAの遅延オートセーブ (33.0℃) は 0 行更新として返され、90.0℃ が守られること
+        assertEquals(Set.of(uuid), repo.savePlayersKeepLockBatch(serverA, Map.of(uuid, 33.0)));
         assertFalse(repo.savePlayerAndReleaseLock(uuid, serverA, 33.0));
 
-        // サーバーBが正常解放すると 90.0℃ が残っていること
-        assertTrue(repo.savePlayerAndReleaseLock(uuid, serverB, 90.0));
+        // サーバーBがサーバー停止時一括保存で正常解放すると 90.0℃ が残っていること
+        assertEquals(1, repo.savePlayersAndReleaseLocksBatch(serverB, Map.of(uuid, 90.0)));
+
+        // B-4 検証: サーバーBが解放して locked=FALSE になった後でも、非所有サーバーAの遅延保存は上書きできないこと
+        assertFalse(repo.savePlayerAndReleaseLock(uuid, serverA, 11.0));
+        assertEquals(0, repo.savePlayersAndReleaseLocksBatch(serverA, Map.of(uuid, 11.0)));
+
         TemperatureRepository.LoadedPlayerRow finalRow = repo.loadAndAcquireLock(uuid, "serverC-boot1", 20.0, 500L, 180_000L);
         assertTrue(finalRow.lockAcquired());
         assertEquals(90.0, finalRow.temperature(), 0.001);
+    }
+
+    @Test
+    void testMixedOwnerBatchReportsOnlyLostLockUuids() throws Exception {
+        UUID ownedUuid = UUID.randomUUID();
+        UUID lostUuid = UUID.randomUUID();
+        String serverA = "serverA-boot1";
+        String serverB = "serverB-boot1";
+
+        assertTrue(repo.loadAndAcquireLock(ownedUuid, serverA, 20.0, 500L, 180_000L).lockAcquired());
+        assertTrue(repo.loadAndAcquireLock(lostUuid, serverB, 20.0, 500L, 180_000L).lockAcquired());
+
+        // serverA が両方を保存・延長しようとした場合、lostUuid だけが未更新として返ること
+        assertEquals(Set.of(lostUuid), repo.savePlayersKeepLockBatch(serverA, Map.of(ownedUuid, 55.0, lostUuid, 77.0)));
+        assertEquals(Set.of(lostUuid), repo.renewLocksBatch(serverA, List.of(ownedUuid, lostUuid)));
     }
 
     @Test
@@ -114,7 +142,7 @@ class TemperatureRepositoryTest {
         String nextServer = "next-boot1";
 
         assertTrue(repo.loadAndAcquireLock(uuid, crashedServer, 20.0, 500L, 180_000L).lockAcquired());
-        repo.savePlayersBatch(crashedServer, Map.of(uuid, 65.0), true);
+        assertTrue(repo.savePlayersKeepLockBatch(crashedServer, Map.of(uuid, 65.0)).isEmpty());
 
         // lockTimeout=0ms ならタイムアウトとみなして引き継げる
         TemperatureRepository.LoadedPlayerRow loaded = repo.loadAndAcquireLock(uuid, nextServer, 20.0, 500L, 0L);

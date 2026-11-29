@@ -3,7 +3,7 @@ package net.azisaba.lifepveassist.temperature.command;
 import net.azisaba.lifepveassist.temperature.armor.ArmorInspector;
 import net.azisaba.lifepveassist.temperature.config.TemperatureConfig;
 import net.azisaba.lifepveassist.temperature.core.TemperatureService;
-import net.azisaba.lifepveassist.temperature.model.ArmorResistance;
+import net.azisaba.lifepveassist.temperature.model.ArmorTempResistance;
 import net.azisaba.lifepveassist.temperature.model.TemperatureEvaluation;
 import net.azisaba.lifepveassist.temperature.ui.BossBarController;
 import net.azisaba.lifepveassist.temperature.zone.TemperatureZone;
@@ -101,7 +101,7 @@ public class TemperatureSubCommand {
         }
 
         TemperatureConfig cfg = service.getConfig();
-        ArmorResistance res = armorInspector.inspectPlayer(target);
+        ArmorTempResistance res = service.inspectArmor(target);
         TemperatureEvaluation eval = service.evaluateCurrent(target);
         boolean activeWorld = cfg.isEnabledWorld(target.getWorld());
 
@@ -110,6 +110,7 @@ public class TemperatureSubCommand {
                 + (activeWorld ? " <green>(有効)" : " <dark_gray>(対象外)"));
         msg(sender, "<gray>現在温度: <white>" + BossBarController.formatTemp(eval.temperature()) + "℃"
                 + " <gray>| 状態: <white>" + eval.severity().name()
+                + (service.isReadOnly(target) ? " <gray>[読取専用・同期待機中]" : "")
                 + (service.isBypassEnabled(target) ? " <yellow>[バイパスON]" : ""));
         msg(sender, "<gray>即死ライン: <aqua>" + BossBarController.formatTemp(eval.minLimit()) + "℃"
                 + " <gray>～ <red>" + BossBarController.formatTemp(eval.maxLimit()) + "℃");
@@ -252,7 +253,7 @@ public class TemperatureSubCommand {
                 msg(sender, "<green>手持ちアイテムの温度耐性 PDC コンポーネントを削除しました。");
             }
             case "inspect" -> {
-                ArmorResistance r = armorInspector.inspectItem(hand);
+                ArmorTempResistance r = armorInspector.inspectItem(hand);
                 msg(sender, "<yellow>=== アイテム耐性情報 (PDC コンポーネント) ===");
                 msg(sender, "<gray>耐熱 (temp_heat): <red>+" + BossBarController.formatTemp(r.heatLimitBonus())
                         + "℃ (" + r.heatPieces() + "部位)");

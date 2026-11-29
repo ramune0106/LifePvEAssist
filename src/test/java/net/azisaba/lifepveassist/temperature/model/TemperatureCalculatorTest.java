@@ -3,11 +3,13 @@ package net.azisaba.lifepveassist.temperature.model;
 import net.azisaba.lifepveassist.temperature.zone.TemperatureZone;
 import org.junit.jupiter.api.Test;
 
+import java.util.UUID;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class TemperatureCalculatorTest {
 
-    private TemperatureEvaluation eval(double temp, ArmorResistance res) {
+    private TemperatureEvaluation eval(double temp, ArmorTempResistance res) {
         return TemperatureCalculator.evaluate(
                 temp, 20.0, -80.0, 100.0, res,
                 40.0, 20.0, 20.0, 2, 4
@@ -38,7 +40,7 @@ class TemperatureCalculatorTest {
 
     @Test
     void testArmorThresholdsAndFullSetVisualRetention() {
-        ArmorResistance fullHeat = new ArmorResistance(4, 200.0, 0, 0.0);
+        ArmorTempResistance fullHeat = new ArmorTempResistance(4, 200.0, 0, 0.0);
         TemperatureEvaluation hot2 = eval(280.0, fullHeat);
         assertEquals(300.0, hot2.maxLimit());
         assertFalse(hot2.applySlownessBlindness());
@@ -50,7 +52,7 @@ class TemperatureCalculatorTest {
         assertTrue(eval(300.0, fullHeat).triggerLethal());
 
         // 複合防具2部位 (耐熱2 + 耐冷2)
-        ArmorResistance hybrid = new ArmorResistance(2, 100.0, 2, 100.0);
+        ArmorTempResistance hybrid = new ArmorTempResistance(2, 100.0, 2, 100.0);
         TemperatureEvaluation hotH = eval(180.0, hybrid);
         assertFalse(hotH.applySlownessBlindness());
         assertTrue(hotH.applyContinuousDamage());
@@ -83,10 +85,23 @@ class TemperatureCalculatorTest {
 
     @Test
     void testArmorBonusCappedAndSafeTempBound() {
-        ArmorResistance huge = new ArmorResistance(4, 5000.0, 4, 5000.0);
-        ArmorResistance capped = huge.capped(300.0);
+        ArmorTempResistance huge = new ArmorTempResistance(4, 5000.0, 4, 5000.0);
+        ArmorTempResistance capped = huge.capped(300.0);
         assertEquals(300.0, capped.heatLimitBonus());
         assertEquals(300.0, capped.coldLimitBonus());
+
+        // 0 以下の有限値はボーナス無効（0 にキャップ）、非有限値のみそのまま
+        ArmorTempResistance zeroCapped = huge.capped(0.0);
+        assertEquals(0.0, zeroCapped.heatLimitBonus());
+        assertEquals(0.0, zeroCapped.coldLimitBonus());
+
+        ArmorTempResistance negCapped = huge.capped(-1.0);
+        assertEquals(0.0, negCapped.heatLimitBonus());
+        assertEquals(0.0, negCapped.coldLimitBonus());
+
+        ArmorTempResistance nanUncapped = huge.capped(Double.NaN);
+        assertEquals(5000.0, nanUncapped.heatLimitBonus());
+        assertEquals(5000.0, nanUncapped.coldLimitBonus());
 
         // 未キャップの極端な値でも MAX_SAFE_TEMP / MIN_SAFE_TEMP を超えない
         TemperatureEvaluation evalHuge = eval(1000.0, huge);
@@ -95,7 +110,29 @@ class TemperatureCalculatorTest {
         assertTrue(evalHuge.triggerLethal());
 
         // BossBar 縮退ケース
-        assertEquals(0.5f, TemperatureCalculator.computeBossBarProgress(20.0, 50.0, 50.0));
-        assertEquals(0.5f, TemperatureCalculator.computeBossBarProgress(20.0, 100.0, -100.0));
+        assertEquals(0.5, TemperatureCalculator.computeBossBarProgress(20.0, 50.0, 50.0));
+        assertEquals(0.5, TemperatureCalculator.computeBossBarProgress(20.0, 100.0, -100.0));
+    }
+
+    @Test
+    void testApplyLoadedRowReadOnlyWhenLockNotAcquired() {
+        long now = 1_000_000L;
+        PlayerTemperatureState state = new PlayerTemperatureState(UUID.randomUUID(), 20.0, now);
+
+        // lockAcquired == false -> loaded=false, readOnly=true, dirty=false になること
+        assertFalse(TemperatureCalculator.applyLoadedPlayerState(
+                state, 42.0, now - 5_000L, true, false, 20.0, 10, 20.0, now));
+        assertFalse(state.isLoaded());
+        assertTrue(state.isReadOnly());
+        assertFalse(state.isDirty());
+        assertEquals(42.0, state.getTemperature());
+
+        // lockAcquired == true -> loaded=true, readOnly=false, オフライン回復が適用されること
+        assertTrue(TemperatureCalculator.applyLoadedPlayerState(
+                state, 90.0, now - 12_000L, true, true, 20.0, 10, 20.0, now));
+        assertTrue(state.isLoaded());
+        assertFalse(state.isReadOnly());
+        assertTrue(state.isDirty());
+        assertEquals(50.0, state.getTemperature());
     }
 }

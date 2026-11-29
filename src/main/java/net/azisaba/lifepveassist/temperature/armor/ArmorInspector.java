@@ -1,7 +1,7 @@
 package net.azisaba.lifepveassist.temperature.armor;
 
 import io.papermc.paper.persistence.PersistentDataContainerView;
-import net.azisaba.lifepveassist.temperature.model.ArmorResistance;
+import net.azisaba.lifepveassist.temperature.model.ArmorTempResistance;
 import org.bukkit.NamespacedKey;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -27,9 +27,16 @@ public class ArmorInspector {
     }
 
     /**
-     * プレイヤーが現在装備している防具4部位から耐熱・耐冷耐性を集計します。
+     * プレイヤーが現在装備している防具4部位から耐熱・耐冷耐性を集計し、上限 ({@code maxBonus}) を適用して返します。
      */
-    public ArmorResistance inspectPlayer(Player player) {
+    public ArmorTempResistance inspectPlayer(Player player, double maxBonus) {
+        return inspectPlayer(player).capped(maxBonus);
+    }
+
+    /**
+     * プレイヤーが現在装備している防具4部位から耐熱・耐冷耐性を集計します（上限適用前）。
+     */
+    public ArmorTempResistance inspectPlayer(Player player) {
         ItemStack[] armorContents = player.getInventory().getArmorContents();
         int heatPieces = 0;
         double heatBonus = 0.0;
@@ -40,22 +47,22 @@ public class ArmorInspector {
             if (item == null || item.getType().isAir()) {
                 continue;
             }
-            ArmorResistance r = inspectItem(item);
+            ArmorTempResistance r = inspectItem(item);
             heatPieces += r.heatPieces();
             heatBonus += r.heatLimitBonus();
             coldPieces += r.coldPieces();
             coldBonus += r.coldLimitBonus();
         }
-        return new ArmorResistance(heatPieces, heatBonus, coldPieces, coldBonus);
+        return new ArmorTempResistance(heatPieces, heatBonus, coldPieces, coldBonus);
     }
 
     /**
      * 単一アイテムの PDC コンポーネントから耐性を読み取ります。
      * 1アイテム＝常に1部位固定。Heat と Cold が両方 > 0 の場合は複合耐性防具として両方有効になります。
      */
-    public ArmorResistance inspectItem(ItemStack item) {
+    public ArmorTempResistance inspectItem(ItemStack item) {
         if (item == null || item.getType().isAir()) {
-            return ArmorResistance.NONE;
+            return ArmorTempResistance.NONE;
         }
         PersistentDataContainerView pdc = item.getPersistentDataContainer();
         double heat = readPositiveNumber(pdc, heatKey);
@@ -64,9 +71,9 @@ public class ArmorInspector {
         int hp = heat > 0.0 ? 1 : 0;
         int cp = cold > 0.0 ? 1 : 0;
         if (hp == 0 && cp == 0) {
-            return ArmorResistance.NONE;
+            return ArmorTempResistance.NONE;
         }
-        return new ArmorResistance(hp, heat, cp, cold);
+        return new ArmorTempResistance(hp, heat, cp, cold);
     }
 
     /**

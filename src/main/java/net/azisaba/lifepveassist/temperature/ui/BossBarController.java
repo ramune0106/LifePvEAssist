@@ -1,7 +1,7 @@
 package net.azisaba.lifepveassist.temperature.ui;
 
 import net.azisaba.lifepveassist.temperature.config.TemperatureConfig;
-import net.azisaba.lifepveassist.temperature.model.ArmorResistance;
+import net.azisaba.lifepveassist.temperature.model.ArmorTempResistance;
 import net.azisaba.lifepveassist.temperature.model.TemperatureCalculator;
 import net.azisaba.lifepveassist.temperature.model.TemperatureEvaluation;
 import net.azisaba.lifepveassist.temperature.model.TemperatureSeverity;
@@ -28,36 +28,43 @@ public class BossBarController {
 
     private final Map<UUID, BossBar> activeBars = new ConcurrentHashMap<>();
 
-    public void update(Player player, TemperatureConfig config, TemperatureEvaluation eval, ArmorResistance resistance) {
-        if (!config.bossBarEnabled()) {
+    public void update(Player player, TemperatureConfig config, TemperatureEvaluation eval, ArmorTempResistance resistance) {
+        TemperatureConfig.BossBarConfig barCfg = config.bossBar();
+        if (!barCfg.enabled()) {
             hide(player);
             return;
         }
 
-        if (config.bossBarHideWhenNormal()
+        if (barCfg.hideWhenNormal()
                 && eval.severity() == TemperatureSeverity.NORMAL
                 && Math.abs(eval.temperature() - config.defaultTemp()) < 0.05) {
             hide(player);
             return;
         }
 
-        Component title = buildTitle(config, eval, resistance);
-        float progress = TemperatureCalculator.computeBossBarProgress(
+        Component title = buildTitle(barCfg, eval, resistance);
+        float progress = (float) TemperatureCalculator.computeBossBarProgress(
                 eval.temperature(), eval.minLimit(), eval.maxLimit());
         BossBar.Color color = resolveColor(eval.severity());
-        BossBar.Overlay overlay = config.bossBarOverlay();
+        BossBar.Overlay overlay = barCfg.overlay();
 
-        BossBar bar = activeBars.get(player.getUniqueId());
-        if (bar == null) {
-            bar = BossBar.bossBar(title, progress, color, overlay);
-            activeBars.put(player.getUniqueId(), bar);
-            player.showBossBar(bar);
-        } else {
-            bar.name(title);
-            bar.progress(progress);
-            bar.color(color);
-            bar.overlay(overlay);
+        showOrUpdateBar(player, title, progress, color, overlay);
+    }
+
+    /**
+     * 他サーバーがロックを保持中のため読み取り専用モードになっているプレイヤー向けの BossBar 表示を更新します。
+     */
+    public void updateReadOnly(Player player, TemperatureConfig config, double temperature) {
+        TemperatureConfig.BossBarConfig barCfg = config.bossBar();
+        if (!barCfg.enabled()) {
+            hide(player);
+            return;
         }
+        String label = barCfg.statusLabels().readOnly();
+        Component title = MINI.deserialize(
+                label + " <white>温度: <gray>" + formatTemp(temperature) + "℃"
+        );
+        showOrUpdateBar(player, title, 0.5f, BossBar.Color.WHITE, barCfg.overlay());
     }
 
     public void hide(Player player) {
@@ -77,13 +84,32 @@ public class BossBarController {
         activeBars.clear();
     }
 
-    private Component buildTitle(TemperatureConfig config, TemperatureEvaluation eval, ArmorResistance resistance) {
+    private void showOrUpdateBar(Player player, Component title, float progress, BossBar.Color color, BossBar.Overlay overlay) {
+        BossBar bar = activeBars.get(player.getUniqueId());
+        if (bar == null) {
+            bar = BossBar.bossBar(title, progress, color, overlay);
+            activeBars.put(player.getUniqueId(), bar);
+            player.showBossBar(bar);
+        } else {
+            bar.name(title);
+            bar.progress(progress);
+            bar.color(color);
+            bar.overlay(overlay);
+        }
+    }
+
+    private Component buildTitle(
+            TemperatureConfig.BossBarConfig barCfg,
+            TemperatureEvaluation eval,
+            ArmorTempResistance resistance
+    ) {
+        TemperatureConfig.StatusLabels labels = barCfg.statusLabels();
         String status = switch (eval.severity()) {
-            case HOT_STAGE1 -> config.statusHotStage1();
-            case HOT_STAGE2, HOT_LETHAL -> config.statusHotStage2();
-            case COLD_STAGE1 -> config.statusColdStage1();
-            case COLD_STAGE2, COLD_LETHAL -> config.statusColdStage2();
-            case NORMAL -> config.statusNormal();
+            case HOT_STAGE1 -> labels.hotStage1();
+            case HOT_STAGE2, HOT_LETHAL -> labels.hotStage2();
+            case COLD_STAGE1 -> labels.coldStage1();
+            case COLD_STAGE2, COLD_LETHAL -> labels.coldStage2();
+            case NORMAL -> labels.normal();
         };
 
         String tempColor = switch (eval.severity()) {
@@ -94,7 +120,7 @@ public class BossBarController {
             case NORMAL -> "<green>";
         };
 
-        String formatted = config.bossBarTitleFormat()
+        String formatted = barCfg.titleFormat()
                 .replace("<status>", status)
                 .replace("<temp_color>", tempColor)
                 .replace("<temp>", formatTemp(eval.temperature()))

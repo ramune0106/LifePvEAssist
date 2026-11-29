@@ -18,7 +18,7 @@ public final class TemperatureCalculator {
         if (!Double.isFinite(value)) {
             return fallback;
         }
-        return Math.max(MIN_SAFE_TEMP, Math.min(MAX_SAFE_TEMP, value));
+        return Math.clamp(value, MIN_SAFE_TEMP, MAX_SAFE_TEMP);
     }
 
     public static TemperatureEvaluation evaluate(
@@ -26,7 +26,7 @@ public final class TemperatureCalculator {
             double defaultTemp,
             double baseMinLimit,
             double baseMaxLimit,
-            ArmorResistance resistance,
+            ArmorTempResistance resistance,
             double stage1Offset,
             double stage2Offset,
             double warningOffset,
@@ -144,12 +144,77 @@ public final class TemperatureCalculator {
         return Math.min(defaultTemp, clamped + totalDelta);
     }
 
-    public static float computeBossBarProgress(double currentTemp, double minLimit, double maxLimit) {
+    /**
+     * Join 時の DB 読み込み結果（温度・ロック取得成否）を {@link PlayerTemperatureState} へ反映します。
+     * ロックを取得できなかった場合は読み取り専用モード ({@code loaded=false, readOnly=true}) にして {@code false} を返します。
+     *
+     * @return ロックを取得して通常管理を開始できた場合は {@code true}、読み取り専用モードの場合は {@code false}
+     */
+    public static boolean applyLoadedPlayerState(
+            PlayerTemperatureState state,
+            double dbTemperature,
+            long previousUpdatedAtMillis,
+            boolean existed,
+            boolean lockAcquired,
+            double defaultTemp,
+            int recoveryDelaySeconds,
+            double recoveryRatePerSecond,
+            long loadedAtMillis
+    ) {
+        if (!lockAcquired) {
+            state.setTemperature(dbTemperature);
+            state.setLoaded(false);
+            state.setReadOnly(true);
+            state.setDirty(false);
+            return false;
+        }
+        double effectiveTemp = computeEffectiveTemperature(
+                dbTemperature, previousUpdatedAtMillis, existed,
+                defaultTemp, recoveryDelaySeconds, recoveryRatePerSecond, loadedAtMillis
+        );
+        boolean recoveredOffline = existed && Math.abs(effectiveTemp - dbTemperature) > 1e-6;
+        state.setTemperature(effectiveTemp);
+        state.setLastExternalChangeMillis(loadedAtMillis);
+        state.setDirty(recoveredOffline);
+        state.setReadOnly(false);
+        state.setLoaded(true);
+        return true;
+    }
+
+    /**
+     * DB から読み込んだ行と経過時間から、オフライン回復適用後の実効温度を算出します。
+     */
+    public static double computeEffectiveTemperature(
+            double dbTemperature,
+            long previousUpdatedAtMillis,
+            boolean existed,
+            double defaultTemp,
+            int recoveryDelaySeconds,
+            double recoveryRatePerSecond,
+            long loadedAtMillis
+    ) {
+        if (!existed) {
+            return defaultTemp;
+        }
+        long elapsedSec = Math.max(0L, (loadedAtMillis - previousUpdatedAtMillis) / 1000L);
+        return applyOfflineRecovery(
+                dbTemperature,
+                defaultTemp,
+                elapsedSec,
+                recoveryDelaySeconds,
+                recoveryRatePerSecond
+        );
+    }
+
+    /**
+     * 現在温度と上下の即死ラインから BossBar の進捗率 [0.0, 1.0] を算出します。
+     */
+    public static double computeBossBarProgress(double currentTemp, double minLimit, double maxLimit) {
         double span = maxLimit - minLimit;
         if (span <= 0.0) {
-            return 0.5f;
+            return 0.5;
         }
         double ratio = (currentTemp - minLimit) / span;
-        return (float) Math.max(0.0, Math.min(1.0, ratio));
+        return Math.clamp(ratio, 0.0, 1.0);
     }
 }

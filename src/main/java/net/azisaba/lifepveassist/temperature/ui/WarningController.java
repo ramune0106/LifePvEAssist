@@ -21,12 +21,12 @@ public class WarningController {
 
     public void update(
             Player player,
-            TemperatureConfig config,
+            TemperatureConfig.WarningConfig warningCfg,
             PlayerTemperatureState state,
             TemperatureEvaluation eval,
             long nowMillis
     ) {
-        if (!config.warningEnabled()) {
+        if (!warningCfg.enabled()) {
             return;
         }
 
@@ -35,31 +35,25 @@ public class WarningController {
             return;
         }
 
-        long intervalMillis = config.warningIntervalSeconds() * 1000L;
+        long intervalMillis = warningCfg.intervalSeconds() * 1000L;
         if (state.getLastWarningMillis() != 0L && (nowMillis - state.getLastWarningMillis()) < intervalMillis) {
             return;
         }
 
         state.setLastWarningMillis(nowMillis);
 
-        boolean hot = eval.hotWarning();
-        String rawTitle = hot ? config.heatWarningTitle() : config.coldWarningTitle();
-        String rawSubtitle = hot ? config.heatWarningSubtitle() : config.coldWarningSubtitle();
-
-        Component titleComp = MINI.deserialize(replacePlaceholders(rawTitle, eval));
-        Component subtitleComp = MINI.deserialize(replacePlaceholders(rawSubtitle, eval));
+        TemperatureConfig.WarningAlertConfig alert = eval.hotWarning() ? warningCfg.heat() : warningCfg.cold();
+        Component titleComp = MINI.deserialize(replacePlaceholders(alert.title(), eval));
+        Component subtitleComp = MINI.deserialize(replacePlaceholders(alert.subtitle(), eval));
 
         Title.Times times = Title.Times.times(
-                Duration.ofMillis(config.warningFadeInTicks() * 50L),
-                Duration.ofMillis(config.warningStayTicks() * 50L),
-                Duration.ofMillis(config.warningFadeOutTicks() * 50L)
+                Duration.ofMillis(warningCfg.fadeInTicks() * 50L),
+                Duration.ofMillis(warningCfg.stayTicks() * 50L),
+                Duration.ofMillis(warningCfg.fadeOutTicks() * 50L)
         );
         player.showTitle(Title.title(titleComp, subtitleComp, times));
 
-        String soundName = hot ? config.heatWarningSound() : config.coldWarningSound();
-        float volume = hot ? config.heatWarningSoundVolume() : config.coldWarningSoundVolume();
-        float pitch = hot ? config.heatWarningSoundPitch() : config.coldWarningSoundPitch();
-        playSoundSafely(player, soundName, volume, pitch);
+        playSoundSafely(player, alert.sound(), alert.soundVolume(), alert.soundPitch());
     }
 
     private String replacePlaceholders(String template, TemperatureEvaluation eval) {
