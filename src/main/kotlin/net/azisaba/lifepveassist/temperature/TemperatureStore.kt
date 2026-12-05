@@ -10,7 +10,6 @@ class TemperatureStore {
         var temperature: Double,
         var lastChangedMillis: Long,
         var lastWarningMillis: Long = 0L,
-        var lastQuitMillis: Long? = null,
         var currentZoneName: String? = null,
         var zoneStaySeconds: Int = 0,
         var bypass: Boolean = false,

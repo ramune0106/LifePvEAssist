@@ -51,19 +51,7 @@ class TemperatureListener(
                 config.recoveryDelaySeconds,
                 config.recoveryRatePerSecond,
             )
-            state.lastQuitMillis = null
             state.lastChangedMillis = now
-        } else {
-            val quitAt = state.lastQuitMillis
-            if (quitAt != null) {
-                val elapsedSec = maxOf(0L, (now - quitAt) / 1000L)
-                state.temperature = TemperatureRules.recoverOffline(
-                    state.temperature, config.defaultTemp, elapsedSec,
-                    config.recoveryDelaySeconds, config.recoveryRatePerSecond,
-                )
-                state.lastQuitMillis = null
-                state.lastChangedMillis = now
-            }
         }
         task.evaluateNow(event.player)
     }
