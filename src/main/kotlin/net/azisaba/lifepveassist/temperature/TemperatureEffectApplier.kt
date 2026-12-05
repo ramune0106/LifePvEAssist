@@ -52,7 +52,7 @@ class TemperatureEffectApplier {
 
         if (result.applyVisual && nowMillis - state.lastWarningMillis >= config.warningIntervalSeconds * 1000L) {
             state.lastWarningMillis = nowMillis
-            sendWarning(player, result)
+            sendWarning(player, config, result)
         }
     }
 
@@ -189,10 +189,12 @@ class TemperatureEffectApplier {
         }
     }
 
-    private fun sendWarning(player: Player, result: TemperatureRules.Result) {
-        val titleText = if (result.stage.isHot) "<red><bold>⚠ 高温警告 ⚠" else "<aqua><bold>⚠ 低温警告 ⚠"
+    private fun sendWarning(player: Player, config: TemperatureConfig, result: TemperatureRules.Result) {
+        val titleText = if (result.stage.isHot) config.warningHeatTitle else config.warningColdTitle
         val limit = if (result.stage.isHot) result.maxLimit else result.minLimit
-        val subText = "<gray>現在 <white>${formatTemp(result.temp)}℃ <gray>(即死ライン: ${formatTemp(limit)}℃)"
+        val subText = config.warningSubtitle
+            .replace("<temp>", formatTemp(result.temp))
+            .replace("<limit>", formatTemp(limit))
         val times = Title.Times.times(Duration.ofMillis(250), Duration.ofMillis(1500), Duration.ofMillis(500))
         player.showTitle(Title.title(mini.deserialize(titleText), mini.deserialize(subText), times))
         player.playSound(Sound.sound(Key.key("minecraft:block.note_block.pling"), Sound.Source.MASTER, 1.0f, 0.6f))

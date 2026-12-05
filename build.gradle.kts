@@ -45,6 +45,8 @@ dependencies {
     }
 
     implementation(kotlin("stdlib"))
+    implementation("com.zaxxer:HikariCP:6.2.1")
+    implementation("org.mariadb.jdbc:mariadb-java-client:3.5.3")
     testImplementation(kotlin("test"))
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
@@ -78,8 +80,11 @@ tasks {
     shadowJar {
         archiveClassifier.set("")
         duplicatesStrategy = DuplicatesStrategy.INCLUDE
+        mergeServiceFiles()
         relocate("kotlin", "net.azisaba.lifepveassist.lib.kotlin")
         relocate("org.jetbrains", "net.azisaba.lifepveassist.lib.org.jetbrains")
+        relocate("com.zaxxer.hikari", "net.azisaba.lifepveassist.lib.hikari")
+        relocate("org.mariadb.jdbc", "net.azisaba.lifepveassist.lib.mariadb")
     }
 
     jar {

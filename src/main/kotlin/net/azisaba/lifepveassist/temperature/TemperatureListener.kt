@@ -6,45 +6,79 @@ import org.bukkit.event.EventHandler
 import org.bukkit.event.EventPriority
 import org.bukkit.event.Listener
 import org.bukkit.event.entity.PlayerDeathEvent
+import org.bukkit.event.player.AsyncPlayerPreLoginEvent
 import org.bukkit.event.player.PlayerChangedWorldEvent
 import org.bukkit.event.player.PlayerJoinEvent
 import org.bukkit.event.player.PlayerQuitEvent
 import org.bukkit.event.player.PlayerRespawnEvent
 import org.bukkit.plugin.Plugin
+import java.util.UUID
+import java.util.concurrent.ConcurrentHashMap
 
 class TemperatureListener(
     private val plugin: Plugin,
     private val configProvider: () -> TemperatureConfig,
     private val store: TemperatureStore,
+    private val database: TemperatureDatabase,
     private val effects: TemperatureEffectApplier,
     private val task: TemperatureTask,
 ) : Listener {
 
     private val mini = MiniMessage.miniMessage()
+    private val pendingLoads = ConcurrentHashMap<UUID, TemperatureDatabase.PlayerRecord>()
+
+    @EventHandler
+    fun onPreLogin(event: AsyncPlayerPreLoginEvent) {
+        if (event.loginResult != AsyncPlayerPreLoginEvent.Result.ALLOWED) return
+        val record = database.loadPlayer(event.uniqueId) ?: return
+        pendingLoads[event.uniqueId] = record
+    }
 
     @EventHandler
     fun onJoin(event: PlayerJoinEvent) {
         val config = configProvider()
         val now = System.currentTimeMillis()
-        val state = store.getOrCreate(event.player.uniqueId, config.defaultTemp, now)
-        val quitAt = state.lastQuitMillis
-        if (quitAt !=null) {
-            val elapsedSec = maxOf(0L, (now - quitAt) / 1000L)
+        val uuid = event.player.uniqueId
+        val loaded = pendingLoads.remove(uuid)
+        val state = store.getOrCreate(uuid, config.defaultTemp, now)
+
+        if (loaded != null) {
+            val elapsedSec = maxOf(0L, (now - loaded.updatedAt) / 1000L)
             state.temperature = TemperatureRules.recoverOffline(
-                state.temperature, config.defaultTemp, elapsedSec,
-            config.recoveryDelaySeconds, config.recoveryRatePerSecond,
+                TemperatureRules.clamp(loaded.temperature, config.defaultTemp),
+                config.defaultTemp,
+                elapsedSec,
+                config.recoveryDelaySeconds,
+                config.recoveryRatePerSecond,
             )
             state.lastQuitMillis = null
             state.lastChangedMillis = now
+        } else {
+            val quitAt = state.lastQuitMillis
+            if (quitAt != null) {
+                val elapsedSec = maxOf(0L, (now - quitAt) / 1000L)
+                state.temperature = TemperatureRules.recoverOffline(
+                    state.temperature, config.defaultTemp, elapsedSec,
+                    config.recoveryDelaySeconds, config.recoveryRatePerSecond,
+                )
+                state.lastQuitMillis = null
+                state.lastChangedMillis = now
+            }
         }
         task.evaluateNow(event.player)
     }
+
     @EventHandler
     fun onQuit(event: PlayerQuitEvent) {
+        val uuid = event.player.uniqueId
+        pendingLoads.remove(uuid)
         effects.clearAllEffects(event.player)
-        val state = store.get(event.player.uniqueId) ?: return
-        state.bypass = false
-        state.lastQuitMillis = System.currentTimeMillis()
+        val state = store.remove(uuid) ?: return
+        val temp = state.temperature
+        val now = System.currentTimeMillis()
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, Runnable {
+            database.savePlayer(uuid, temp, now)
+        })
     }
 
     @EventHandler

@@ -15,6 +15,27 @@ ffn:
   #STONE:
   #- "mlg %digger% ffnDrop2 1 1"
 
+# 温度管理機能用のデータベース設定（LifeCore と同じ形式。enabled-worlds が空の場合は接続しません）
+database:
+  # MariaDB Connector/J を使用するため、MySQL サーバーへも jdbc:mariadb で接続します
+  scheme: jdbc:mariadb
+  hostname: localhost
+  port: 3306
+  name: lifepveassist
+  username: lifepveassist
+  password: lifepveassist
+  properties:
+    useSSL: true
+    verifyServerCertificate: true
+    prepStmtCacheSize: 250
+    prepStmtCacheSqlLimit: 2048
+    cachePrepStmts: true
+    useServerPrepStmts: true
+    socketTimeout: 30000
+    useLocalSessionState: true
+    rewriteBatchedStatements: true
+    maintainTimeStats: false
+
 # 温度管理機能設定（enabled-worlds が空の場合は無効のまま待機）
 temperature:
   enabled-worlds: []
@@ -42,3 +63,6 @@ temperature:
       cold-death-message: "<aqua><bold><player> は極寒の低温に耐えられず凍え死んだ... (<temp>℃)"
   warning:
     interval-seconds: 5
+    heat-title: "<red><bold>⚠ 高温警告 ⚠"
+    cold-title: "<aqua><bold>⚠ 低温警告 ⚠"
+    subtitle: "<gray>現在 <white><temp>℃ <gray>(即死ライン: <limit>℃)"

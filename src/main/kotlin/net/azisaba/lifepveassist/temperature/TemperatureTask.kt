@@ -77,15 +77,15 @@ class TemperatureTask(
         } else {
             state.currentZoneName = null
             state.zoneStaySeconds = 0
-        }
 
-        val elapsedMillis = now - state.lastChangedMillis
-        if (elapsedMillis >= config.recoveryDelaySeconds * 1000L) {
-            state.temperature = TemperatureRules.recoverOneSecond(
-                state.temperature,
-                config.defaultTemp,
-                config.recoveryRatePerSecond,
-            )
+            val elapsedMillis = now - state.lastChangedMillis
+            if (elapsedMillis >= config.recoveryDelaySeconds * 1000L) {
+                state.temperature = TemperatureRules.recoverOneSecond(
+                    state.temperature,
+                    config.defaultTemp,
+                    config.recoveryRatePerSecond,
+                )
+            }
         }
 
         val armor = ArmorResistance.fromPlayer(player, heatKey, coldKey, config.armorMaxBonus)

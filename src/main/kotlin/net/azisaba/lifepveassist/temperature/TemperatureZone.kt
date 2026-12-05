@@ -1,8 +1,8 @@
 package net.azisaba.lifepveassist.temperature
 
+import org.bukkit.Bukkit
 import org.bukkit.Location
-import org.bukkit.configuration.file.YamlConfiguration
-import java.io.File
+import org.bukkit.plugin.Plugin
 
 data class TemperatureZone(
     val name: String,
@@ -22,56 +22,39 @@ data class TemperatureZone(
     }
 }
 
-class TemperatureZoneManager(private val file: File) {
-
-    // 名前（小文字）→ ゾーン の名簿
+class TemperatureZoneManager(
+    private val plugin: Plugin,
+    private val database: TemperatureDatabase,
+) {
+    // 名前（小文字）→ ゾーン の名簿（メインスレッド専用）
     private val zones = LinkedHashMap<String, TemperatureZone>()
 
     fun load() {
         zones.clear()
-        if (!file.exists()) return
-        val yaml = YamlConfiguration.loadConfiguration(file)
-        val sec = yaml.getConfigurationSection("zones") ?: return
-        for (key in sec.getKeys(false)) {
-            val z = sec.getConfigurationSection(key) ?: continue
-            val world = z.getString("world") ?: continue
-            val x1 = z.getInt("min-x"); val x2 = z.getInt("max-x")
-            val y1 = z.getInt("min-y"); val y2 = z.getInt("max-y")
-            val z1 = z.getInt("min-z"); val z2 = z.getInt("max-z")
-            val delta = z.getDouble("delta", 0.0)
-            val interval = z.getInt("interval-seconds", 1).coerceAtLeast(1)
-            zones[key.lowercase()] = TemperatureZone(
-                key, world,
-                minOf(x1, x2), minOf(y1, y2), minOf(z1, z2),
-                maxOf(x1, x2), maxOf(y1, y2), maxOf(z1, z2),
-                delta, interval,
-            )
+        for (zone in database.loadZones()) {
+            zones[zone.name.lowercase()] = zone
         }
-    }
-
-    fun save() {
-        val yaml = YamlConfiguration()
-        for (zone in zones.values) {
-            val path = "zones.${zone.name}"
-            yaml.set("$path.world", zone.worldName)
-            yaml.set("$path.min-x", zone.minX); yaml.set("$path.max-x", zone.maxX)
-            yaml.set("$path.min-y", zone.minY); yaml.set("$path.max-y", zone.maxY)
-            yaml.set("$path.min-z", zone.minZ); yaml.set("$path.max-z", zone.maxZ)
-            yaml.set("$path.delta", zone.delta)
-            yaml.set("$path.interval-seconds", zone.intervalSeconds)
-        }
-        yaml.save(file)
     }
 
     fun add(zone: TemperatureZone) {
         zones[zone.name.lowercase()] = zone
-        save()
+        Bukkit.getScheduler().runTaskAsynchronously(plugin, Runnable {
+            database.saveZone(zone)
+        })
     }
 
     fun remove(name: String): Boolean {
         val removed = zones.remove(name.lowercase()) != null
-        if (removed) save()
+        if (removed) {
+            Bukkit.getScheduler().runTaskAsynchronously(plugin, Runnable {
+                database.deleteZone(name)
+            })
+        }
         return removed
+    }
+
+    fun clear() {
+        zones.clear()
     }
 
     fun all(): Collection<TemperatureZone> = zones.values

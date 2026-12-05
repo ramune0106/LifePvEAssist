@@ -19,6 +19,9 @@ data class TemperatureConfig(
     val heatRedOverlay: Boolean = true,
     val coldFreezeOverlay: Boolean = true,
     val warningIntervalSeconds: Int = 5,
+    val warningHeatTitle: String = "<red><bold>⚠ 高温警告 ⚠",
+    val warningColdTitle: String = "<aqua><bold>⚠ 低温警告 ⚠",
+    val warningSubtitle: String = "<gray>現在 <white><temp>℃ <gray>(即死ライン: <limit>℃)",
     val heatDeathMessage: String = "<red><bold><player> は灼熱の高温に耐えられず力尽きた... (<temp>℃)",
     val coldDeathMessage: String = "<aqua><bold><player> は極寒の低温に耐えられず凍え死んだ... (<temp>℃)",
 ) {
@@ -76,6 +79,10 @@ data class TemperatureConfig(
                 heatRedOverlay = section.getBoolean("penalties.stage2.visual-effects.heat-red-overlay", true),
                 coldFreezeOverlay = section.getBoolean("penalties.stage2.visual-effects.cold-freeze-overlay", true),
                 warningIntervalSeconds = section.getInt("warning.interval-seconds", 5).coerceAtLeast(1),
+                warningHeatTitle = section.getString("warning.heat-title") ?: "<red><bold>⚠ 高温警告 ⚠",
+                warningColdTitle = section.getString("warning.cold-title") ?: "<aqua><bold>⚠ 低温警告 ⚠",
+                warningSubtitle = section.getString("warning.subtitle")
+                    ?: "<gray>現在 <white><temp>℃ <gray>(即死ライン: <limit>℃)",
                 heatDeathMessage = section.getString("penalties.lethal.heat-death-message")
                     ?: "<red><bold><player> は灼熱の高温に耐えられず力尽きた... (<temp>℃)",
                 coldDeathMessage = section.getString("penalties.lethal.cold-death-message")

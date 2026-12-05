@@ -40,6 +40,9 @@ class TemperatureStore {
         return state
     }
 
+    fun snapshot(nowMillis: Long): List<Triple<UUID, Double, Long>> =
+        states.map { (uuid, state) -> Triple(uuid, state.temperature, nowMillis) }
+
     fun clear() {
         states.clear()
     }
